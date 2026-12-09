@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supreme: a small, fast, keyboard-driven text editor</title>
+<meta name="description" content="Supreme is a personal text editor written in Rust: folders, tabs, find and replace, multiple cursors, 194 languages, a command palette and built-in terminals. Linux and Windows, with a subl-style launcher for WSL.">
+<meta property="og:title" content="Supreme: a small, fast, keyboard-driven text editor">
+<meta property="og:description" content="Rust + egui. Folders, tabs, find and replace, multiple cursors, 194 languages, a command palette and built-in terminals.">
+<meta property="og:image" content="img/og-mark.png">
+<meta name="theme-color" content="#1b1c29">
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#top"><img src="img/mark.png" alt="" width="28" height="28"><span>Supreme</span></a>
+  <nav>
+    <a href="#demo">Demo</a>
+    <a href="#features">Features</a>
+    <a href="#terminals">Terminals</a>
+    <a href="#install">Install</a>
+    <a class="gh" href="https://github.com/reisraff/supreme">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <img class="wordmark" src="img/wordmark.png" alt="Supreme" width="600" height="200">
+  <p class="tagline">A small, fast, keyboard-driven text editor.</p>
+  <p class="sub">Written in Rust with egui. Runs on Linux and Windows, and opens WSL folders with a <code>subl</code>-style launcher.</p>
+  <div class="cta">
+    <a class="btn primary" href="#demo">Try it in the browser</a>
+    <a class="btn" href="https://github.com/reisraff/supreme/releases">Download</a>
+    <a class="btn ghost" href="https://github.com/reisraff/supreme">Source on GitHub</a>
+  </div>
+  <p class="version"><span>0.1.0-beta.3</span> · MIT licence · about 9 MB, no installer</p>
+</section>
+
+<section id="demo" class="demo-section">
+  <div class="section-head">
+    <h2>Play with it</h2>
+    <p>A small copy of Supreme running in this page, with a made-up project. Click into it and use the keys, or start with one of these:</p>
+  </div>
+  <div class="tour" id="tour">
+    <button data-tour="palette"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd> Command palette</button>
+    <button data-tour="find"><kbd>Ctrl</kbd><kbd>F</kbd> Find and replace</button>
+    <button data-tour="test">Run <code>cargo test</code> in a terminal</button>
+    <button data-tour="guess">Paste Python into a new tab</button>
+    <button data-tour="theme">Switch the theme</button>
+  </div>
+
+  <div class="window-wrap">
+  <div class="window" id="app" tabindex="-1">
+    <div class="titlebar"><span class="dots"><i></i><i></i><i></i></span><span id="wintitle">cart.rs — Supreme</span></div>
+    <div class="menubar" id="menubar">
+      <span data-menu="file">File</span><span data-menu="find">Find</span><span data-menu="view">View</span><span data-menu="terminal">Terminal</span><span data-menu="prefs">Preferences</span>
+    </div>
+    <div class="body">
+      <aside class="sidebar">
+        <div class="side-head"><span>FOLDERS</span><span class="refresh" title="Refresh">⟳</span></div>
+        <div class="tree" id="tree"></div>
+        <div class="terms">
+          <div class="side-head"><span>TERMINALS</span><button class="plus" id="newterm" title="New terminal in this folder">+</button></div>
+          <div id="termrows"></div>
+          <div class="term-hint" id="termhint">+ opens a shell here; right-click a folder for Open Terminal Here</div>
+        </div>
+      </aside>
+      <section class="main">
+        <div class="tabs" id="tabs"></div>
+        <div class="termbar hidden" id="termbar"></div>
+        <div class="editor" id="editor">
+          <div class="gutter" id="gutter"></div>
+          <div class="code">
+            <pre class="hl" id="hl" aria-hidden="true"></pre>
+            <textarea id="ta" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Editor"></textarea>
+          </div>
+        </div>
+        <div class="terminal hidden" id="terminal" tabindex="0" aria-label="Terminal"></div>
+        <div class="findbar hidden" id="findbar">
+          <div class="frow">
+            <button class="tog" id="fcase" title="Case sensitive">Aa</button>
+            <button class="tog" id="fregex" title="Regular expression">.*</button>
+            <input id="fq" placeholder="Find" spellcheck="false">
+            <button id="fprev" title="Shift+Enter">Find Prev</button>
+            <button id="fnext" title="Enter">Find Next</button>
+            <span class="fcount" id="fcount"></span>
+            <button class="fclose" id="fclose" title="Close (Esc)">×</button>
+          </div>
+          <div class="frow" id="frep">
+            <span class="tog ghosttog">Aa</span><span class="tog ghosttog">.*</span>
+            <input id="fr" placeholder="Replace with" spellcheck="false">
+            <button id="frnext">Replace Next</button>
+            <button id="frall">Replace All</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="status" id="status">
+      <span class="s-left" id="sleft"></span>
+      <span class="s-right" id="sright"></span>
+    </div>
+    <div class="palette hidden" id="palette">
+      <input id="pq" placeholder="Type a command…" spellcheck="false">
+      <div class="plist" id="plist"></div>
+    </div>
+    <div class="dropdown hidden" id="dropdown"></div>
+    <div class="ctxmenu hidden" id="ctxmenu"></div>
+  </div>
+  </div>
+  <p class="demo-note">Your browser keeps <kbd>Ctrl</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>W</kbd> and <kbd>Ctrl</kbd><kbd>T</kbd> for itself, so use the palette or the menus here. The terminal is a pretend shell: try <code>ls</code>, <code>cat</code>, <code>cargo test</code>, <code>cargo run</code>, <code>grep</code>, <code>git log</code> and <code>help</code>.</p>
+</section>
+
+<section id="features" class="features">
+  <div class="section-head">
+    <h2>What's inside</h2>
+    <p>The parts of a big editor that matter every day, in one fast window.</p>
+  </div>
+  <div class="grid">
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
+      <h3>Folders and tabs</h3>
+      <p>Several folders in the sidebar, with New File, New Folder, Delete and Find in Folder on right-click. A file that's already open switches to its tab.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></div>
+      <h3>Find and replace</h3>
+      <p>Case and regex toggles, every match outlined, "3 of 12", Replace All with <code>$1</code> groups. Find in Folder searches a whole tree.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h3m2 0h3M12 4v16M8 20h3m2 0h3"/><path d="M4 9v6M20 9v6" opacity=".55"/></svg></div>
+      <h3>Multiple cursors</h3>
+      <p><kbd>Ctrl</kbd><kbd>D</kbd> adds the next occurrence, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>↑↓</kbd> adds a line. Typing, deleting and pasting act on every cursor.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg></div>
+      <h3>194 languages</h3>
+      <p>Sublime Text grammars, highlighted as you type. The "Supreme Night" theme comes from the logo, and about 30 others are built in.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v2M12 19v2M5 12H3M21 12h-2M7 7 5.6 5.6M18.4 18.4 17 17M7 17l-1.4 1.4M18.4 5.6 17 7"/><circle cx="12" cy="12" r="4"/></svg></div>
+      <h3>Knows the language</h3>
+      <p>A pasted buffer with no file name gets its language from the first line or from what the text looks like. The status bar tells you how it decided.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h6"/></svg></div>
+      <h3>Command palette</h3>
+      <p>Fuzzy search over every command. <code>set syntax php</code>, <code>theme nord</code>, <code>term</code>: like Sublime.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></div>
+      <h3>Built-in terminals</h3>
+      <p>Shell sessions in the sidebar that show what's running and ✓ or ✗ when it ends. WSL bash on Windows.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
+      <h3>Plain-text settings</h3>
+      <p>Colours, languages, guessing rules and the shell live in small TOML files. Save one and Supreme applies it.</p>
+    </article>
+    <article>
+      <div class="ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+      <h3>One window</h3>
+      <p><code>sup -a PATH</code> sends files and folders to the window that's already open, from any shell.</p>
+    </article>
+  </div>
+</section>
+
+<section id="terminals" class="spotlight">
+  <div class="spot-text">
+    <h2>Terminals that tell you what happened</h2>
+    <ul class="checks">
+      <li><b>One row per session</b>, named after its folder. Picking a row fills the editor area with that shell, and picking a file brings the editor back.</li>
+      <li><b>Marks you can read at a glance:</b> <span class="dot run"></span> running, with the command underneath; <span class="dot new"></span> new output; <span class="ok">✓</span> or <span class="bad">✗</span> when a command ends.</li>
+      <li><b>Ctrl+click</b> a URL, or a <code>src/cart.rs:31:9</code> from a compiler, and it opens at that line.</li>
+      <li><b>vim, htop and tmux</b> work, including your own <code>~/.tmux.conf</code> and mouse mode.</li>
+      <li><b>On Windows</b> it's bash in WSL, in the folder's own distro and Linux path.</li>
+      <li><b>Sessions come back</b> after a restart, with the same names and folders.</li>
+    </ul>
+  </div>
+  <figure class="shot"><img src="img/terminal.png" alt="A Supreme terminal session listing files and grep results" loading="lazy" width="1000" height="700"></figure>
+</section>
+
+<section class="customise">
+  <div class="section-head">
+    <h2>Make it yours with a text file</h2>
+    <p>Each file starts from a commented template. Save it, and Supreme applies it without a restart. A mistake shows in the status bar, and the rest still applies.</p>
+  </div>
+  <div class="cards2">
+    <div class="filecard">
+      <div class="fname">theme.toml</div>
+<pre><span class="t-key">base</span> = <span class="t-str">"Supreme Night"</span>
+
+<span class="t-sec">[editor]</span>
+<span class="t-key">caret</span> = <span class="t-str">"#FFD27A"</span>
+
+<span class="t-sec">[scopes]</span>
+<span class="t-str">"comment"</span> = { <span class="t-key">fg</span> = <span class="t-str">"#7D80A0"</span>, <span class="t-key">italic</span> = <span class="t-num">true</span> }
+<span class="t-str">"string"</span>  = <span class="t-str">"#8EF0C8"</span></pre>
+    </div>
+    <div class="filecard">
+      <div class="fname">terminal.toml</div>
+<pre><span class="t-com"># empty: wsl.exe on Windows, $SHELL on Linux</span>
+<span class="t-key">shell</span> = <span class="t-str">"powershell.exe"</span>
+<span class="t-key">args</span> = []
+<span class="t-com"># false: plain bash, no running/✓/✗ marks</span>
+<span class="t-key">integration</span> = <span class="t-num">true</span></pre>
+    </div>
+    <div class="filecard">
+      <div class="fname">languages.toml</div>
+<pre><span class="t-sec">[extensions]</span>
+<span class="t-key">h</span> = <span class="t-str">"C++"</span>
+
+<span class="t-sec">[files]</span>
+<span class="t-str">"Jenkinsfile"</span> = <span class="t-str">"Groovy"</span>
+<span class="t-str">"Dockerfile.*"</span> = <span class="t-str">"Dockerfile"</span></pre>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="install">
+  <div class="section-head">
+    <h2>Install</h2>
+    <p>Get a build from <a href="https://github.com/reisraff/supreme/releases">Releases</a>, or build it yourself with Rust 1.81 or newer. There are no system dependencies.</p>
+  </div>
+  <div class="itabs" role="tablist">
+    <button class="on" data-os="wsl" role="tab">Windows + WSL</button>
+    <button data-os="linux" role="tab">Linux</button>
+  </div>
+  <div class="ipanel" data-os="wsl">
+    <div class="codebox"><button class="copy" title="Copy">Copy</button><pre>git clone https://github.com/reisraff/supreme
+cd supreme
+scripts/install-wsl.sh</pre></div>
+    <p>The script cross-compiles <code>supreme.exe</code> with zig (no sudo, no mingw), installs it to <code>%LOCALAPPDATA%\Programs\Supreme</code> and links the <code>sup</code> launcher into <code>~/.local/bin</code>.</p>
+  </div>
+  <div class="ipanel hidden" data-os="linux">
+    <div class="codebox"><button class="copy" title="Copy">Copy</button><pre>git clone https://github.com/reisraff/supreme
+cd supreme
+cargo build --release
+cp target/release/supreme ~/.local/bin/sup</pre></div>
+    <p>Runs on X11 or Wayland. The release tarball holds the same single binary.</p>
+  </div>
+  <div class="codebox usage"><button class="copy" title="Copy">Copy</button><pre><span class="t-com"># then, from any shell</span>
+sup .                   <span class="t-com"># open this folder</span>
+sup src/main.rs         <span class="t-com"># open a file</span>
+sup -a ../other-repo    <span class="t-com"># add to the window that's already open</span></pre></div>
+</section>
+
+<section class="gallery">
+  <figure><img src="img/editor.png" alt="Supreme with a Rust project open and two terminal sessions" loading="lazy" width="1000" height="700"><figcaption>The editor, with the Supreme Night theme and two terminal sessions</figcaption></figure>
+</section>
+
+</main>
+
+<footer>
+  <img src="img/mark.png" alt="" width="36" height="36">
+  <p>Supreme is a personal project by <a href="https://reisraff.github.io/">Rafael Reis</a>, released under the MIT licence.</p>
+  <p class="small">Terminals run on <a href="https://github.com/alacritty/alacritty">alacritty_terminal</a>. Highlighting by <a href="https://github.com/trishume/syntect">syntect</a>. UI by <a href="https://github.com/emilk/egui">egui</a>.</p>
+  <p class="small"><a href="https://github.com/reisraff/supreme">GitHub</a> · <a href="https://github.com/reisraff/supreme/blob/master/docs/FEATURES.md">Full guide</a> · <a href="https://github.com/reisraff/supreme/releases">Releases</a></p>
+</footer>
+
+<script src="js/demo.js"></script>
+</body>
+</html>
