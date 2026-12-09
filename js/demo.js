@@ -514,6 +514,13 @@ fn empty_cart_pays_shipping() {
     add('', 0);
   };
 
+  // Right-click below the folders: Add Folder to Workspace.
+  $('tree').addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.node')) return;
+    e.preventDefault();
+    showMenu($('ctxmenu'), e.clientX, e.clientY, [['Add Folder to Workspace…', () => say('In Supreme this opens the Add Folder dialog (Ctrl+O); this demo has one folder')]]);
+  });
+
   // ---------------------------------------------------------------- status and title
   const renderStatus = () => {
     const left = $('sleft'), right = $('sright');
