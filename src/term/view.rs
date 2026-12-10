@@ -133,7 +133,12 @@ pub fn show(
     let rect = ui.available_rect_before_wrap();
     ui.advance_cursor_after_rect(rect);
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    if take_focus || response.clicked() || response.drag_started() || response.secondary_clicked() {
+    if take_focus
+        || response.is_pointer_button_down_on()
+        || response.clicked()
+        || response.drag_started()
+        || response.secondary_clicked()
+    {
         response.request_focus();
     }
     let focused = response.has_focus();
@@ -143,6 +148,13 @@ pub fn show(
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
         });
+        // macOS: let IME and dead keys (e.g. ~, ^ with Option) commit into the
+        // terminal. Elsewhere the keyboard keeps working as before.
+        if cfg!(target_os = "macos") {
+            ui.ctx().output_mut(|o| {
+                o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: rect });
+            });
+        }
     }
 
     let ctx = ui.ctx().clone();
@@ -188,6 +200,7 @@ pub fn show(
     }
     if focused {
         let events = ui.input(|i| i.events.clone());
+        let mac = cfg!(target_os = "macos");
         let mut mods_now = ui.input(|i| i.modifiers);
         // Copy/Cut/Paste events carry no modifiers, and a quick Ctrl+Shift+C
         // may be over by the end of the frame: the key's own event knows.
@@ -208,10 +221,26 @@ pub fn show(
                     engine.write(text.into_bytes());
                     scroll_bottom(engine);
                 }
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    engine.write(text.into_bytes());
+                    scroll_bottom(engine);
+                }
+                egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.mac_cmd => {
                     let app_cursor = mode.contains(TermMode::APP_CURSOR);
-                    if let Some(bytes) = keys::encode(key, modifiers, app_cursor) {
-                        state.skip_text = modifiers.alt && !modifiers.ctrl && bytes.first() == Some(&0x1b) && bytes.len() == 2;
+                    // On macOS, Option with a key that types (letters, digits,
+                    // punctuation) gives symbols like ~ @ [ { and dead keys: let the
+                    // text through. With arrows, Backspace, Enter… it stays Alt.
+                    let types_text = keys::types_text(key, modifiers, app_cursor);
+                    let key_mods = if mac && modifiers.alt && !modifiers.ctrl && types_text {
+                        egui::Modifiers { alt: false, ..modifiers }
+                    } else {
+                        modifiers
+                    };
+                    if let Some(bytes) = keys::encode(key, key_mods, app_cursor) {
+                        // Alt+letter went out as ESC + letter: drop the letter's text
+                        // event. Only for keys that type, or the flag would linger and
+                        // eat the next character (after Alt+Backspace, say).
+                        state.skip_text = key_mods.alt && !key_mods.ctrl && types_text;
                         if key == Key::PageUp && modifiers.shift && !mode.contains(TermMode::ALT_SCREEN) {
                             engine.term.lock().scroll_display(Scroll::PageUp);
                         } else if key == Key::PageDown && modifiers.shift && !mode.contains(TermMode::ALT_SCREEN) {
@@ -222,9 +251,11 @@ pub fn show(
                         }
                     }
                 }
-                // Ctrl+Shift+C copies; Ctrl+C is the interrupt (egui turns it into Copy).
+                // Ctrl+Shift+C copies; Ctrl+C is the interrupt (egui turns it into
+                // Copy). On macOS only Cmd+C makes a Copy (Ctrl+C arrives as a key),
+                // so it always copies, even if Cmd is already up by this frame.
                 egui::Event::Copy => {
-                    if mods_now.shift {
+                    if mac || mods_now.shift {
                         out.copy = engine.term.lock().selection_to_string().filter(|s| !s.is_empty());
                     } else {
                         engine.write(vec![0x03]);
@@ -232,12 +263,12 @@ pub fn show(
                     }
                 }
                 egui::Event::Cut => {
-                    if !mods_now.shift {
+                    if !mac && !mods_now.shift {
                         engine.write(vec![0x18]);
                     }
                 }
                 egui::Event::Paste(text) => {
-                    if mods_now.shift || !mods_now.ctrl {
+                    if mac || mods_now.shift || !mods_now.ctrl {
                         paste(engine, mode, &text);
                     } else {
                         engine.write(vec![0x16]);
@@ -545,13 +576,13 @@ fn paint(ui: &egui::Ui, engine: &Engine, theme: &Theme, font: &FontId, origin: P
             fg = theme.background;
         }
         if flags.intersects(Flags::UNDERLINE | Flags::DOUBLE_UNDERLINE | Flags::UNDERCURL | Flags::DOTTED_UNDERLINE | Flags::DASHED_UNDERLINE) {
-            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.5, Stroke::new(1.0, fg));
+            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.5, Stroke::new(1.0_f32, fg));
         }
         if flags.contains(Flags::STRIKEOUT) {
-            painter.hline(cell_rect.x_range(), cell_rect.center().y, Stroke::new(1.0, fg));
+            painter.hline(cell_rect.x_range(), cell_rect.center().y, Stroke::new(1.0_f32, fg));
         }
         if link.is_some_and(|l| l.covers(item.point.line.0, item.point.column.0)) {
-            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.0, Stroke::new(1.5, theme.cursor));
+            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.0, Stroke::new(1.5_f32, theme.cursor));
         }
         let c = item.cell.c;
         let plain = c.is_ascii_graphic() || c == ' ';
@@ -569,7 +600,7 @@ fn paint(ui: &egui::Ui, engine: &Engine, theme: &Theme, font: &FontId, origin: P
             painter.text(cell_rect.center_top() + Vec2::new(0.0, 0.0), egui::Align2::CENTER_TOP, c, font.clone(), fg);
         }
         if is_cursor && !(focused && cursor.shape == CursorShape::Block) {
-            let stroke = Stroke::new(1.5, theme.cursor);
+            let stroke = Stroke::new(1.5_f32, theme.cursor);
             match cursor.shape {
                 CursorShape::Beam if focused => {
                     painter.vline(cell_rect.left() + 1.0, cell_rect.y_range(), stroke);

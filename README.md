@@ -6,8 +6,8 @@
 </h1>
 
 My own text editor: small, fast to start, and keyboard-driven. Written in Rust
-with [egui/eframe](https://github.com/emilk/egui). Runs on Linux and Windows,
-with a `subl`-style launcher for WSL.
+with [egui/eframe](https://github.com/emilk/egui). Runs on Linux, macOS, and Windows,
+with a `subl`-style launcher (`sup`).
 
 > **Status:** `0.1.0-beta.5`, the fifth MVP beta. Expect rough edges.
 
@@ -43,6 +43,16 @@ This script:
 3. links the `sup` launcher into `~/.local/bin`.
 
 Re-run it to update; close Supreme first, because Windows can't replace a running exe.
+
+### macOS
+
+```bash
+scripts/install-macos.sh
+```
+
+This builds the release binary, bundles `~/Applications/Supreme.app`, and links the `sup` launcher into `~/.local/bin`.
+CI also builds a universal app from every commit on `master`; see
+[docs/FEATURES.md](docs/FEATURES.md#macos-builds) to download and verify it.
 
 ### Linux
 

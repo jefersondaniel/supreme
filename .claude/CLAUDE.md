@@ -20,6 +20,7 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.5`.
 | `src/findbar.rs` | The find panel UI (find, replace, folder results); returns `BarAction`s that `Supreme::find_action` applies |
 | `src/term/mod.rs` | Terminal `Session`s (name, status for the sidebar row, start/restart, `poll`), `resolve` (printed path → openable file), `assign_names` |
 | `src/term/engine.rs` | `Engine`: one shell on `alacritty_terminal` (Term + PTY thread), resize, write, `poll` (answers color/size requests itself) |
+| `src/term/job.rs` | Windows only: a job object (kill on close, silent breakaway) that Supreme's direct children (ConPTY `conhost.exe` + shell) join after each start, so they die with Supreme even when it is killed; children started after Supreme only (PID reuse) |
 | `src/term/view.rs` | Draws the grid (ASCII runs per colour, other chars per cell), keyboard/mouse/selection/links, right-click menu |
 | `src/term/shell.rs` | `terminal.toml` `Settings`, `launch` (program, args, cwd; WSL `-d`/`--cd`; bash hooks passed as base64), `parse_mark`, `token_at` (links), WSL path conversion |
 | `src/term/keys.rs` | Keys → xterm byte sequences |
@@ -30,7 +31,10 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.5`.
 | `build.rs` | Links `assets/windows/supreme.res` (the exe icon) into Windows builds |
 | `assets/` | Logo: `icon.png` (1024 px app icon), `mark.png`, `wordmark-{light,dark}.png`; `icon-256.png` is embedded as the window icon |
 | `scripts/make-icons.sh` | Regenerates `icon-256.png`, `windows/supreme.ico` and `windows/supreme.res` from `icon.png` (Pillow + `zig rc`) |
-| `scripts/sup` | WSL launcher (`sup`), like `subl`: converts paths with `wslpath -w`, starts the exe detached |
+| `scripts/sup` | Launcher (`sup`), like `subl`: on WSL converts paths with `wslpath -w` and starts the exe detached; on macOS/Linux runs the native binary |
+| `scripts/bundle-macos.sh` | Builds `Supreme.app` (`--universal`: arm64 + x86_64 via `lipo`), Info.plist, icon, ad-hoc signature |
+| `scripts/install-macos.sh` | Bundles the app into `~/Applications`, links the launcher to `~/.local/bin/sup` |
+| `.github/workflows/` | `ci.yml`: clippy + tests on Linux and macOS (Rust 1.84); `macos-build.yml`: after CI passes on `master`, an attested universal `Supreme-macos.zip` |
 | `docs/FEATURES.md`, `docs/images/` | The full user guide and its screenshots |
 | `scripts/ui-drive.py` | Drives the Linux build through XTEST (typing, shortcuts, screenshots) for UI checks |
 
@@ -45,7 +49,7 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.5`.
 - **Selections from outside the TextEdit** (find, Ctrl+D, folder hits) go through `Document::select` (applied next frame, then `scroll`). Never write `doc.text` without also giving the cursor a valid place.
 - **Focus quirks:** egui drops a widget's focus on Escape and moves it on Tab before widgets run. The editor and the find field call `set_focus_lock_filter` after showing to keep Escape/Tab. One-line fields lose focus on Enter, so check `lost_focus() && Enter` **before** `request_focus()`, and read modifiers from the Enter event, not `i.modifiers`.
 - **Painting under the text:** reserve `painter().add(Shape::Noop)` before the TextEdit and `painter().set(idx, …)` after, so match outlines and extra selections sit under the glyphs.
-- **Terminals:** `Supreme::shown_term` set means the central panel shows that session instead of the editor (`terminal_area`): file tabs stay, none selected; `activate()` clears it. While it is set, `shortcuts()` only handles the palette (Ctrl+Shift+P, not Ctrl+P) and font size; every other key reaches the shell. Sessions are polled every frame in `update()` (marks, clipboard, exit) whether shown or not.
+- **Terminals:** `Supreme::shown_term` set means the central panel shows that session instead of the editor (`terminal_area`): file tabs stay, none selected; `activate()` clears it. While it is set, `shortcuts()` only handles the palette (Ctrl+Shift+P, not Ctrl+P) and font size; every other key reaches the shell. Sessions are polled every frame in `update()` (marks, clipboard, exit) whether shown or not. Output wakes the UI at once only for the shown session (`Engine::set_shown`, set in `Session::poll`); hidden ones wake it after `HIDDEN_WAKE` (500 ms), so busy background terminals don't redraw the window every line.
 - **Terminal hooks:** with bash, `shell::BASH_HOOKS` (base64 in the args, no temp file) sources `~/.bashrc`, then sets a `DEBUG` trap and `PROMPT_COMMAND` that write OSC 2 titles `__supreme__:run:<cmd>` and `__supreme__:prompt:<status>:<distro>:<pwd>`. `parse_mark` reads them; other titles are ignored. On Windows the args go through `win_quote` because alacritty joins them with plain spaces.
 - **Copy/Paste in terminals:** egui-winit turns Ctrl+C/X/V into `Event::Copy/Cut/Paste` with no key event, so `view::show` sends ^C/^X/^V itself unless Shift is held, reading Shift from the key's own event when the frame's modifiers have already reset.
 - egui's `consume_shortcut` ignores extra Shift/Alt, so check the most specific shortcut first (Ctrl+Alt+Shift+P before Ctrl+Shift+P before Ctrl+P; Ctrl+Shift+S before Ctrl+S).
@@ -75,6 +79,7 @@ cargo test                      # unit tests in every module (detect corpus, the
 cargo clippy                    # must stay warning-free
 scripts/build-windows.sh        # → target/x86_64-pc-windows-gnu/release/supreme.exe
 scripts/install-wsl.sh          # build + install exe + link launcher
+scripts/install-macos.sh        # macOS: build + install Supreme.app + link launcher
 ```
 
 ## Verifying UI changes

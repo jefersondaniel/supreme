@@ -697,7 +697,7 @@ fn format(font: &FontId, style: &Style) -> TextFormat {
     let mut f = TextFormat::simple(font.clone(), color);
     f.italics = style.font_style.contains(FontStyle::ITALIC);
     if style.font_style.contains(FontStyle::UNDERLINE) {
-        f.underline = Stroke::new(1.0, color);
+        f.underline = Stroke::new(1.0_f32, color);
     }
     f
 }

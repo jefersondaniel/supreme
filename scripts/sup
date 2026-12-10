@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# WSL launcher for Supreme, in the spirit of Sublime's `subl`.
+# Launcher for Supreme, in the spirit of Sublime's `subl`.
 #
 #   sup                   new window
 #   sup dir file ...      new window with these folders/files
 #   sup -a dir file ...   add to the running window (new one if none)
 #
-# Runs the Windows build by default, converting paths with wslpath.
-# SUPREME_EXE overrides the binary; a Linux binary gets Linux paths.
+# Runs the native binary on macOS/Linux or the Windows build from WSL
+# (converting paths with wslpath). SUPREME_EXE overrides the binary.
 set -euo pipefail
 
 usage() {
@@ -23,9 +23,67 @@ find_exe() {
         cat "$cache"
         return
     fi
-    local appdata
-    appdata=$(cd /mnt/c && cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')
-    echo "$(wslpath -u "$appdata")/Programs/Supreme/supreme.exe"
+    case "$(uname -s)" in
+        Darwin)
+            for candidate in \
+                "$HOME/Applications/Supreme.app/Contents/MacOS/supreme" \
+                "/Applications/Supreme.app/Contents/MacOS/supreme" \
+                "$HOME/.local/bin/supreme"; do
+                if [[ -x $candidate ]]; then
+                    echo "$candidate"
+                    return
+                fi
+            done
+            command -v supreme 2>/dev/null || echo "$HOME/Applications/Supreme.app/Contents/MacOS/supreme"
+            ;;
+        Linux)
+            if grep -qi microsoft /proc/version 2>/dev/null && command -v cmd.exe >/dev/null 2>&1; then
+                local appdata
+                appdata=$(cd /mnt/c && cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')
+                echo "$(wslpath -u "$appdata")/Programs/Supreme/supreme.exe"
+            elif [[ -x $HOME/.local/bin/supreme ]]; then
+                echo "$HOME/.local/bin/supreme"
+            else
+                command -v supreme 2>/dev/null || echo "$HOME/.local/bin/supreme"
+            fi
+            ;;
+        *)
+            command -v supreme 2>/dev/null || echo "supreme"
+            ;;
+    esac
+}
+
+# The physical path of an existing folder. CDPATH is cleared so `cd` neither
+# looks elsewhere nor prints the folder.
+real_dir() {
+    (CDPATH= cd -- "$1" && pwd -P)
+}
+
+# Like GNU `realpath -m`: absolute, even when the file or its folders don't
+# exist yet. The fallback, for macOS, doesn't resolve `..` past a missing
+# folder or symlinks to files.
+abs_path() {
+    local p=$1
+    # GNU realpath (Linux, WSL) does it all; macOS's has no -m.
+    if realpath -m -- "$p" 2>/dev/null; then
+        return
+    fi
+    if [[ -d $p ]]; then
+        real_dir "$p"
+        return
+    fi
+    # Walk up to the first folder that exists, keeping the rest as is.
+    local tail cur
+    tail=$(basename -- "$p")
+    cur=$(dirname -- "$p")
+    while [[ ! -d $cur ]]; do
+        tail="$(basename -- "$cur")/$tail"
+        cur=$(dirname -- "$cur")
+    done
+    # `/` plus a name must not become `//name`.
+    local dir
+    dir=$(real_dir "$cur")
+    printf '%s/%s\n' "${dir%/}" "$tail"
 }
 
 to_windows() {
@@ -38,27 +96,59 @@ to_windows() {
     fi
 }
 
+for arg in "$@"; do
+    if [[ $arg == -h || $arg == --help ]]; then
+        usage
+        exit 0
+    fi
+done
+
 exe=$(find_exe)
 if [[ ! -x $exe ]]; then
-    echo "sup: $exe not found; run scripts/install-wsl.sh" >&2
+    if [[ $(uname -s) == Darwin ]]; then
+        echo "sup: $exe not found; run scripts/install-macos.sh" >&2
+    else
+        echo "sup: $exe not found; run scripts/install-wsl.sh" >&2
+    fi
     exit 1
 fi
 
 args=()
 for arg in "$@"; do
     case $arg in
-        -h | --help) usage; exit 0 ;;
         -a | --add) args+=("$arg") ;;
         -v | --version) exec "$exe" --version ;;
         -*) echo "sup: unknown option $arg" >&2; usage >&2; exit 2 ;;
         *)
-            path=$(realpath -m -- "$arg")
+            path=$(abs_path "$arg")
             [[ $exe == *.exe ]] && path=$(to_windows "$path")
             args+=("$path")
             ;;
     esac
 done
 
+# With no arguments `args` is empty, which macOS's bash 3.2 calls unbound
+# under `set -u`: hence the `${args[@]+...}` below.
+
+# macOS: a binary started straight from a shell stays behind the terminal, and
+# macOS won't let it take the focus. Launching the .app through `open` (Launch
+# Services) brings it to the front. -n starts a new instance, like the other
+# platforms do; `open` doesn't pass on our environment, so the variables
+# Supreme and its terminals use are passed with --env.
+if [[ $(uname -s) == Darwin && $exe == */Contents/MacOS/* ]]; then
+    env_args=()
+    for var in SUPREME_CONFIG XDG_CONFIG_HOME SHELL PATH LANG LC_ALL; do
+        value=${!var:-}
+        [[ -n $value ]] || continue
+        # The app starts in /, so a relative config folder is made absolute.
+        if [[ ($var == SUPREME_CONFIG || $var == XDG_CONFIG_HOME) && $value != /* ]]; then
+            value=$PWD/$value
+        fi
+        env_args+=(--env "$var=$value")
+    done
+    exec open -n -a "${exe%%/Contents/MacOS/*}" ${env_args[@]+"${env_args[@]}"} --args ${args[@]+"${args[@]}"}
+fi
+
 # Start detached so the shell is free, like subl.
-nohup "$exe" "${args[@]}" >/dev/null 2>&1 &
+nohup "$exe" ${args[@]+"${args[@]}"} >/dev/null 2>&1 &
 disown

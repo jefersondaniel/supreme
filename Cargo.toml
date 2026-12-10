@@ -22,5 +22,14 @@ serde_json = "1"
 # Terminals: escape codes, screen grid, scrollback and the PTY (Unix pty, Windows ConPTY)
 alacritty_terminal = "0.25"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# rustix-openpty 0.1.1 (pulled by alacritty_terminal 0.25) omits rustix's `std`
+# feature, which Linux gets via winit but macOS does not.
+rustix = { version = "0.38", features = ["std"] }
+
+# Windows: a job object ends the terminals' consoles and shells with Supreme (src/term/job.rs)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [profile.release]
 lto = true

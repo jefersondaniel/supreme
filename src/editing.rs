@@ -49,8 +49,11 @@ pub fn cancels_multi(ctx: &egui::Context) -> bool {
 /// to every cursor. Returns (text changed, any event handled).
 pub fn apply_events(ctx: &egui::Context, multi: &mut Multi, text: &mut String) -> (bool, bool) {
     let events = ctx.input_mut(|i| {
+        // All IME events, not just Commit: a Preedit (an accent typed with a
+        // dead key, a word being composed) would make the TextEdit write into
+        // the text at the primary cursor, behind the other cursors' backs.
         let (mine, rest): (Vec<Event>, Vec<Event>) = std::mem::take(&mut i.events).into_iter().partition(|e| match e {
-            Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut => true,
+            Event::Text(_) | Event::Ime(_) | Event::Paste(_) | Event::Copy | Event::Cut => true,
             Event::Key { key, pressed: true, .. } => KEYS.contains(key),
             _ => false,
         });
@@ -62,7 +65,8 @@ pub fn apply_events(ctx: &egui::Context, multi: &mut Multi, text: &mut String) -
     for event in events {
         let before = text.len();
         match event {
-            Event::Text(t) if t != "\n" && t != "\r" => {
+            // An empty commit would delete every selection; egui's TextEdit skips it too.
+            Event::Text(t) | Event::Ime(egui::ImeEvent::Commit(t)) if !t.is_empty() && t != "\n" && t != "\r" => {
                 multi.insert(text, &t);
                 changed = true;
             }
@@ -83,9 +87,24 @@ pub fn apply_events(ctx: &egui::Context, multi: &mut Multi, text: &mut String) -
                 }
             }
             Event::Key { key, modifiers, .. } => {
-                let word = modifiers.command || modifiers.alt;
+                // macOS: Option moves by word and Cmd to the line's ends, as in
+                // the single-cursor TextEdit. Elsewhere Ctrl (or Alt) is by word.
+                let line = modifiers.mac_cmd;
+                let word = modifiers.alt || (modifiers.command && !line);
                 let extend = modifiers.shift;
                 match key {
+                    Key::Backspace | Key::Delete if line => {
+                        if multi.sels.iter().all(Sel::is_empty) {
+                            let to = if key == Key::Backspace { Motion::Home } else { Motion::End };
+                            multi.move_all(text, to, true);
+                        }
+                        multi.insert(text, "");
+                    }
+                    Key::ArrowLeft if line => multi.move_all(text, Motion::Home, extend),
+                    Key::ArrowRight if line => multi.move_all(text, Motion::End, extend),
+                    // Without Shift the carets meet at one end and become one.
+                    Key::ArrowUp if line => multi.move_all(text, Motion::Top, extend),
+                    Key::ArrowDown if line => multi.move_all(text, Motion::Bottom, extend),
                     Key::Backspace => multi.backspace(text, word),
                     Key::Delete => multi.delete(text, word),
                     Key::Enter => multi.insert(text, "\n"),
@@ -179,7 +198,83 @@ pub fn paint_carets(painter: &egui::Painter, rows: &Rows, galley: &Galley, origi
         }
         let r = rows.caret(galley, origin, sel.head);
         if painter.clip_rect().intersects(r.expand(2.0)) {
-            painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(2.0, color));
+            painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(2.0_f32, color));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{ImeEvent, Modifiers};
+
+    /// Runs one frame with these events through `apply_events`; returns the
+    /// events left for the TextEdit.
+    fn frame(multi: &mut Multi, text: &mut String, events: Vec<Event>) -> Vec<Event> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { events, ..Default::default() };
+        let mut left = Vec::new();
+        let _ = ctx.run(input, |ctx| {
+            apply_events(ctx, multi, text);
+            left = ctx.input(|i| i.events.clone());
+        });
+        left
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    /// Two carets: after "a" on each line.
+    fn two_carets() -> (Multi, String) {
+        let mut m = Multi::new(Sel::caret(1));
+        m.sels.push(Sel::caret(6));
+        (m, "a bc\na bc".to_owned())
+    }
+
+    const MAC_CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+
+    #[test]
+    fn ime_composition_types_at_every_cursor() {
+        let (mut m, mut text) = two_carets();
+        let left = frame(&mut m, &mut text, vec![Event::Ime(ImeEvent::Enabled), Event::Ime(ImeEvent::Preedit("´".into()))]);
+        // The TextEdit would write a preedit at the primary cursor only.
+        assert!(!left.iter().any(|e| matches!(e, Event::Ime(_))), "IME events left for the TextEdit: {left:?}");
+        assert_eq!(text, "a bc\na bc");
+        frame(&mut m, &mut text, vec![Event::Ime(ImeEvent::Commit("é".into())), Event::Ime(ImeEvent::Disabled)]);
+        assert_eq!(text, "aé bc\naé bc");
+        assert_eq!(m.sels, vec![Sel::caret(2), Sel::caret(8)]);
+    }
+
+    #[test]
+    fn cmd_arrows_and_backspace_work_on_lines_on_macos() {
+        let (mut m, mut text) = two_carets();
+        frame(&mut m, &mut text, vec![key(Key::ArrowRight, MAC_CMD)]);
+        assert_eq!(m.sels, vec![Sel::caret(4), Sel::caret(9)]);
+        frame(&mut m, &mut text, vec![key(Key::Backspace, MAC_CMD)]);
+        assert_eq!(text, "\n");
+        assert_eq!(m.sels, vec![Sel::caret(0), Sel::caret(1)]);
+    }
+
+    #[test]
+    fn cmd_up_and_down_go_to_the_ends_shift_selects() {
+        let (mut m, mut text) = two_carets();
+        frame(&mut m, &mut text, vec![key(Key::ArrowDown, MAC_CMD | Modifiers::SHIFT)]);
+        // Both selections reach the end and merge into one.
+        assert_eq!(m.sels, vec![Sel::new(1, 9)]);
+        let (mut m, mut text) = two_carets();
+        frame(&mut m, &mut text, vec![key(Key::ArrowUp, MAC_CMD)]);
+        assert_eq!(m.sels, vec![Sel::caret(0)]);
+    }
+
+    #[test]
+    fn option_and_ctrl_move_by_word() {
+        for mods in [Modifiers::ALT, Modifiers::CTRL | Modifiers::COMMAND] {
+            let (mut m, mut text) = two_carets();
+            frame(&mut m, &mut text, vec![key(Key::ArrowRight, mods)]);
+            assert_eq!(m.sels, vec![Sel::caret(4), Sel::caret(9)], "{mods:?}");
+            frame(&mut m, &mut text, vec![key(Key::Backspace, mods)]);
+            assert_eq!(text, "a \na ", "{mods:?}");
         }
     }
 }

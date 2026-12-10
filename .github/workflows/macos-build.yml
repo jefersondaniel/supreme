@@ -1,0 +1,63 @@
+# Builds a universal (Apple Silicon + Intel) Supreme.app from master once CI
+# has passed on it, or by hand from the Actions tab on master. The zip is
+# uploaded as an artifact with a build provenance attestation, so anyone can
+# check it was built here, from master:
+#   gh attestation verify Supreme-macos.zip -R reisraff/supreme --source-ref refs/heads/master
+name: macOS build
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: "1.84"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    # Only master of this repository, never a pull request (from a fork or
+    # not) or another branch, so the attested binary is always merged code.
+    # A workflow_run runs on master's newest commit (github.sha), which the
+    # attestation names; when CI passed for an older one, skip it: the newer
+    # commit's own CI run builds that one.
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/master') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin
+      - run: scripts/bundle-macos.sh --universal dist
+      - name: Check the binary
+        run: |
+          lipo -archs dist/Supreme.app/Contents/MacOS/supreme
+          codesign --verify --strict dist/Supreme.app
+          dist/Supreme.app/Contents/MacOS/supreme --version
+      - name: Zip
+        run: ditto -c -k --keepParent dist/Supreme.app dist/Supreme-macos.zip
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/Supreme-macos.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Supreme-macos-${{ github.sha }}
+          path: dist/Supreme-macos.zip
+          if-no-files-found: error

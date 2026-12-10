@@ -51,6 +51,9 @@ pub enum Motion {
     Down,
     Home,
     End,
+    /// Start and end of the text.
+    Top,
+    Bottom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,6 +251,8 @@ impl Multi {
                     let (line, _) = lines.line_col(sel.head);
                     lines.start(line) + lines.len(line)
                 }
+                Motion::Top => 0,
+                Motion::Bottom => chars.len(),
             };
             *sel = if extend { Sel::new(sel.anchor, head) } else { Sel::caret(head) };
         }

@@ -77,6 +77,8 @@ Click a result to open the file at the match.
 - **Ctrl+D** selects the word under the cursor, then each next occurrence.
 - **Ctrl+Alt+Up / Ctrl+Alt+Down** add a cursor on the line above or below.
 - Typing, deleting, pasting, copying and arrow keys act on all cursors.
+  Ctrl+Left/Right (Option on macOS) move by word; on macOS Cmd+Left/Right go to
+  the line's start or end and Cmd+Backspace deletes to the start.
 - Esc or a click goes back to one cursor.
 
 ## Saving
@@ -124,14 +126,15 @@ there is a "go to file").
   there. The **Terminal** menu and the palette can do both.
 - On Windows the shell is bash in WSL, in the folder's own distro: a folder
   under `\\wsl.localhost\Ubuntu\…` opens in Ubuntu at that Linux path. On
-  Linux it is `$SHELL`.
+  Linux and macOS it is `$SHELL`.
 - Each session gets a row named after its folder ("src", then "src 2"). Rename
   it with a double-click on the row, the row's right-click menu or the
   **Rename** button.
 - Picking a row fills the editor area with that terminal, always at full size.
   The file tabs stay visible with none selected. Picking a file or a tab brings
   the editor back.
-- Sessions keep running while hidden.
+- Sessions keep running while hidden. Output in a hidden session updates its
+  row at most twice a second, so busy hidden terminals cost almost no CPU.
 
 ### Row marks
 
@@ -168,7 +171,8 @@ starts the first time you open it.
 
 ### Copy, paste and scrolling
 
-- **Ctrl+Shift+C** copies the selection and **Ctrl+Shift+V** pastes. The
+- **Ctrl+Shift+C** copies the selection and **Ctrl+Shift+V** pastes (on macOS
+  also **Cmd+C** and **Cmd+V**, while Ctrl+C still stops a command). The
   right-click menu has Copy, Paste and Clear; both paste into the shell or the
   program running in it, tmux included.
 - Drag to select. Double-click selects a word and triple-click a line.
@@ -201,16 +205,20 @@ vim, htop, less, man and tmux work, including tmux splits, your own
 whether bash gets Supreme's hooks:
 
 ```toml
-shell = "powershell.exe"   # empty: wsl.exe on Windows, $SHELL on Linux
-args = []                  # empty: Supreme passes the folder (and, for bash, its hooks)
-integration = true         # false: plain bash, no running/✓/✗ marks
+shell = "powershell.exe"   # empty: wsl.exe on Windows, $SHELL on Linux/macOS
+args = []                  # empty: Supreme passes the folder (and, for bash/zsh, its hooks)
+integration = true         # false: plain bash/zsh, no running/✓/✗ marks
 ```
 
-With bash, directly or through `wsl.exe`, Supreme adds a few lines after your
-`~/.bashrc`. They are passed in the launch command, so nothing is written to
-your files. They report the running command, its exit status and the current
-folder through the terminal title, so the sidebar can show them and relative
-paths can be clicked. Other shells work too, without those marks.
+With bash (directly or through `wsl.exe`) and zsh, Supreme adds a few lines after
+your `~/.bashrc` or `~/.zshrc`. Your own files are never changed: for bash the
+lines are passed in the launch command; for zsh they go in a temporary
+`ZDOTDIR` that reads your startup files (`ZDOTDIR` included) and is deleted as
+the shell starts. zsh starts as a login shell on macOS, as Terminal does, and
+as a plain interactive shell elsewhere. The lines report the running command,
+its exit status and the current folder through the terminal title, so the
+sidebar can show them and relative paths can be clicked. Other shells work
+too, without those marks.
 
 ## Status bar
 
@@ -242,6 +250,8 @@ paths can be clicked. Other shells work too, without those marks.
 | Ctrl+Shift+P | Command palette (Ctrl+P opens it too, outside terminals) |
 | Ctrl+Alt+Shift+P | Show the scope names under the cursor (for writing theme rules) |
 
+On macOS, read Cmd for Ctrl and Option for Alt in this table.
+
 In a terminal: Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+click opens a link,
 Shift+PageUp / Shift+PageDown scroll. Everything else goes to the shell (see
 [Keys](#keys)).
@@ -251,7 +261,7 @@ Shift+PageUp / Shift+PageDown scroll. Everything else goes to the shell (see
 Everything lives in one folder:
 
 - Windows: `%APPDATA%\supreme`
-- Linux: `~/.config/supreme` (or `$XDG_CONFIG_HOME/supreme`)
+- Linux / macOS: `~/.config/supreme` (or `$XDG_CONFIG_HOME/supreme`)
 - Anywhere: set `SUPREME_CONFIG` to a folder
 
 Open it with **Preferences → Open Config Folder**. Each file is created from a
@@ -264,7 +274,7 @@ status bar (click it for the list), and the rest still applies.
 | `theme.toml` | `base` theme, `[editor]` colours (background, caret, selection, line numbers), `[scopes]` colours for any syntax scope |
 | `languages.toml` | `[extensions]` (`h = "C++"`) and `[files]` patterns (`"Jenkinsfile" = "Groovy"`) that beat the built-in choice |
 | `detect.toml` | Your own rules for guessing a language from text; can add to, replace or turn off the built-in ones |
-| `terminal.toml` | The program new terminals run (`shell`), its `args`, and whether bash gets Supreme's hooks (`integration`) |
+| `terminal.toml` | The program new terminals run (`shell`), its `args`, and whether bash/zsh gets Supreme's hooks (`integration`) |
 | `syntaxes/` | Extra `.sublime-syntax` grammars, e.g. copied from a Sublime package |
 | `state.toml` | Written by Supreme: font size, the languages you set by hand per file, and the terminal sessions |
 
@@ -299,7 +309,9 @@ Terminals use the theme's background, text, caret and selection colours.
   at 10,000 matches.
 - Delete in the sidebar deletes for good; nothing goes to the Recycle Bin or
   Trash.
-- With several cursors, undo (Ctrl+Z) goes back to one cursor first.
+- With several cursors, undo (Ctrl+Z) goes back to one cursor first, and text
+  from an input method or a dead key (Option+E, then E) appears only once it is
+  complete, with no preview while you compose it.
 - Very large files (several MB) get slow to edit; files over 2 MB are shown
   without colours.
 - Bold in themes isn't shown: the editor font has no bold style. Background
@@ -311,12 +323,22 @@ Terminals use the theme's background, text, caret and selection colours.
   which is slower for big folders.
 - Terminals:
   - The running command, ✓/✗ for each command and the current folder need bash
-    with `integration = true`. With other shells, rows only show new output and
+    or zsh with `integration = true`. With other shells, rows only show new output and
     the shell's own exit.
   - A program still running in a terminal when Supreme quits is stopped with it.
+    On Windows this holds even when Supreme is killed (Task Manager, a crash):
+    each terminal's shell and console host end with it. Programs that leave the
+    terminal on purpose keep running: a tmux server (and everything in its
+    panes), or a Windows app started from the shell.
   - There is no font fallback: Chinese, Japanese, Korean and emoji show as
     boxes. Box drawing, arrows and accents are fine.
   - Bold text draws in the normal weight.
+  - On macOS, Option with a letter, digit or punctuation types its symbol
+    (`~ @ [ {`, accents) instead of acting as Meta, so Option+B / Option+F
+    don't move by word in the shell. With arrows, Backspace or Enter it still
+    acts as Alt.
+  - On macOS, bash with `integration = true` reads `~/.bashrc` but not
+    `~/.bash_profile`. zsh starts as a login shell, as in Terminal.
 
 ## Development notes
 
@@ -333,6 +355,38 @@ The open window listens on `127.0.0.1` on a random port. It writes the port
 and a random token to a per-user file (`%TEMP%` on Windows, `$XDG_RUNTIME_DIR`
 on Linux). `sup -a` reads that file, sends the token and paths, and exits. If
 no window answers, it opens a new one.
+
+### macOS builds
+
+Two GitHub Actions workflows:
+
+- **CI** (`.github/workflows/ci.yml`) runs `cargo clippy -D warnings` and
+  `cargo test` on Linux and macOS for every pull request and push to `master`,
+  with Rust 1.84, the version the project builds with. A change that breaks
+  the macOS build or its tests shows up here, without a Mac.
+- **macOS build** (`.github/workflows/macos-build.yml`) runs once CI has passed
+  on a push to `master` (never for a pull request), or by hand from the
+  Actions tab, only on `master`. When two pushes land close together, only
+  the newer one is built. It runs `scripts/bundle-macos.sh --universal` (Apple Silicon and
+  Intel), checks the result, and uploads `Supreme-macos.zip` as an artifact
+  with a build provenance attestation.
+
+To install a build, download the artifact from the run, then check that
+GitHub built it from this repository before opening it. A download from the
+browser is `Supreme-macos-<commit>.zip` with `Supreme-macos.zip` inside (GitHub
+zips artifacts again); `gh run download <run id> -R reisraff/supreme -n
+Supreme-macos-<commit>` saves the inner zip in the current folder.
+
+```bash
+gh attestation verify Supreme-macos.zip -R reisraff/supreme --source-ref refs/heads/master
+unzip Supreme-macos.zip -d ~/Applications
+xattr -dr com.apple.quarantine ~/Applications/Supreme.app
+```
+
+The app is signed ad hoc, not with an Apple Developer ID, and isn't notarized,
+so macOS blocks a downloaded copy until the quarantine flag is removed (or
+until you allow it in System Settings → Privacy & Security).
+`scripts/install-macos.sh` builds on your own Mac and needs none of this.
 
 ### Screenshots
 

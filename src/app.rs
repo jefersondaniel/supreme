@@ -25,14 +25,14 @@ const HIGHLIGHT_BUDGET: Duration = Duration::from_millis(8);
 /// Pause after typing before the language is guessed again.
 const DETECT_DELAY: Duration = Duration::from_millis(400);
 
-// Palette carried over from the original druid layout.
-const MENU_BG: Color32 = Color32::from_rgb(0x5b, 0x5b, 0x5b);
-const SIDEBAR_BG: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
-const TABS_BG: Color32 = Color32::from_rgb(0x65, 0x65, 0x7a);
+// Chrome colours: dark enough for crisp text and subtle borders.
+const MENU_BG: Color32 = Color32::from_rgb(0x30, 0x30, 0x34);
+const SIDEBAR_BG: Color32 = Color32::from_rgb(0x28, 0x28, 0x2c);
+const TABS_BG: Color32 = Color32::from_rgb(0x36, 0x37, 0x42);
 const ERROR_FG: Color32 = Color32::from_rgb(0xff, 0x90, 0x90);
 const ACCENT: Color32 = Color32::from_rgb(0xff, 0xd2, 0x7a);
 const RUNNING: Color32 = Color32::from_rgb(0x82, 0xe0, 0xaa);
-const TERM_BAR_BG: Color32 = Color32::from_rgb(0x38, 0x39, 0x4c);
+const TERM_BAR_BG: Color32 = Color32::from_rgb(0x2e, 0x2f, 0x3a);
 
 const SC_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const SC_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -118,6 +118,7 @@ enum Dialog {
 pub struct Supreme {
     roots: Vec<Node>,
     incoming: Receiver<Vec<PathBuf>>,
+    folder_pick: Option<Receiver<Option<PathBuf>>>,
     syntaxes: Syntaxes,
     config_dir: PathBuf,
     /// Languages set by hand, per file.
@@ -159,6 +160,7 @@ impl Supreme {
         let mut app = Self {
             roots: Vec::new(),
             incoming,
+            folder_pick: None,
             watch: config::Watch::new(&config_dir, syntaxes.extra_files.clone()),
             state: config::State::load(&config_dir),
             syntaxes,
@@ -202,6 +204,18 @@ impl Supreme {
         let mut visuals = egui::Visuals::dark();
         visuals.text_cursor.stroke.color = colors.caret;
         visuals.selection.bg_fill = colors.selection;
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(115));
+        visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(225);
+        visuals.widgets.inactive.fg_stroke.color = Color32::from_gray(225);
+        visuals.widgets.hovered.fg_stroke.color = Color32::WHITE;
+        visuals.widgets.active.fg_stroke.color = Color32::WHITE;
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(58));
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(68));
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(105));
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(65));
+        // Our chrome is always dark. Pin the preference so egui doesn't swap to
+        // the (uncustomised) light style when macOS reports a light system theme.
+        ctx.set_theme(egui::ThemePreference::Dark);
         ctx.set_visuals(visuals);
     }
 
@@ -451,7 +465,15 @@ impl Supreme {
         self.roots
             .first()
             .map(|r| r.path.clone())
-            .or_else(|| std::env::current_dir().ok())
+            .or_else(|| {
+                let cwd = std::env::current_dir().ok()?;
+                // Finder launches .app bundles with cwd = "/"; prefer $HOME.
+                if cfg!(target_os = "macos") && cwd == Path::new("/") {
+                    std::env::var_os("HOME").map(PathBuf::from).or(Some(cwd))
+                } else {
+                    Some(cwd)
+                }
+            })
             .unwrap_or_default()
     }
 
@@ -459,8 +481,21 @@ impl Supreme {
         match action {
             Action::NewFile => self.new_file(),
             Action::OpenFolder => {
-                let input = self.default_dir().display().to_string();
-                self.dialog = Some(Dialog::OpenFolder { input, error: None });
+                if cfg!(target_os = "macos") {
+                    if self.folder_pick.is_none() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        self.folder_pick = Some(rx);
+                        let ctx = ctx.clone();
+                        std::thread::spawn(move || {
+                            let picked = pick_folder_macos();
+                            let _ = tx.send(picked);
+                            ctx.request_repaint();
+                        });
+                    }
+                } else {
+                    let input = self.default_dir().display().to_string();
+                    self.dialog = Some(Dialog::OpenFolder { input, error: None });
+                }
             }
             Action::OpenFile(p) => self.open_file(&p),
             Action::Activate(i) => self.activate(i),
@@ -1470,9 +1505,11 @@ impl Supreme {
                     return;
                 }
                 let Some(active) = self.active else {
+                    let open_sc = ui.ctx().format_shortcut(&SC_OPEN);
+                    let new_sc = ui.ctx().format_shortcut(&SC_NEW);
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            RichText::new("Add a folder (Ctrl+O) or create a new file (Ctrl+N)")
+                            RichText::new(format!("Add a folder ({open_sc}) or create a new file ({new_sc})"))
                                 .color(self.syntaxes.editor.gutter),
                         );
                     });
@@ -1598,9 +1635,9 @@ impl Supreme {
                                     for rect in rows.range_rects(&out.galley, origin, r.clone(), clip) {
                                         if current {
                                             shapes.push(egui::Shape::rect_filled(rect, 2.0, gold(0x60)));
-                                            shapes.push(egui::Shape::rect_stroke(rect, 2.0, egui::Stroke::new(1.0, gold(0xff)), egui::StrokeKind::Outside));
+                                            shapes.push(egui::Shape::rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, gold(0xff)), egui::StrokeKind::Outside));
                                         } else {
-                                            shapes.push(egui::Shape::rect_stroke(rect, 2.0, egui::Stroke::new(1.0, gold(0x90)), egui::StrokeKind::Outside));
+                                            shapes.push(egui::Shape::rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, gold(0x90)), egui::StrokeKind::Outside));
                                         }
                                     }
                                 }
@@ -2078,6 +2115,21 @@ impl eframe::App for Supreme {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
 
+        if let Some(rx) = &self.folder_pick {
+            match rx.try_recv() {
+                Ok(Some(path)) => {
+                    self.folder_pick = None;
+                    if path.is_dir() {
+                        self.add_folder(&path);
+                    }
+                }
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.folder_pick = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         if self.watch.changed() {
             self.reload(ctx, false);
         }
@@ -2214,17 +2266,17 @@ fn terminal_row(ui: &mut egui::Ui, t: &Session, shown: bool) -> egui::Response {
             painter.circle_filled(mark, 4.0, ACCENT);
         }
         Status::Finished(0) | Status::Exited(Some(0)) => {
-            let stroke = egui::Stroke::new(2.0, RUNNING);
+            let stroke = egui::Stroke::new(2.0_f32, RUNNING);
             painter.line_segment([mark + egui::vec2(-4.0, 0.0), mark + egui::vec2(-1.0, 3.5)], stroke);
             painter.line_segment([mark + egui::vec2(-1.0, 3.5), mark + egui::vec2(4.5, -4.0)], stroke);
         }
         Status::Finished(_) | Status::Exited(_) | Status::Failed => {
-            let stroke = egui::Stroke::new(2.0, ERROR_FG);
+            let stroke = egui::Stroke::new(2.0_f32, ERROR_FG);
             painter.line_segment([mark + egui::vec2(-3.5, -3.5), mark + egui::vec2(3.5, 3.5)], stroke);
             painter.line_segment([mark + egui::vec2(-3.5, 3.5), mark + egui::vec2(3.5, -3.5)], stroke);
         }
         Status::NotStarted => {
-            painter.circle_stroke(mark, 3.5, egui::Stroke::new(1.2, grey));
+            painter.circle_stroke(mark, 3.5, egui::Stroke::new(1.2_f32, grey));
         }
         Status::Idle => {
             painter.circle_filled(mark, 3.5, grey);
@@ -2279,6 +2331,25 @@ fn format_shortcut(sc: &KeyboardShortcut) -> String {
 
 fn first_line(text: &str) -> &str {
     text.split('\n').next().unwrap_or("")
+}
+
+/// Asks Finder for a folder (blocks: call it off the UI thread). `None` when
+/// cancelled.
+fn pick_folder_macos() -> Option<PathBuf> {
+    let out = std::process::Command::new("osascript")
+        // `activate` brings osascript's panel in front of the Supreme window.
+        .args(["-e", "activate", "-e", "POSIX path of (choose folder with prompt \"Add Folder\")"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    // Only the line break goes: a folder name may end in a space. The path
+    // ends in `/`, which `/` itself keeps.
+    let out = String::from_utf8_lossy(&out.stdout);
+    let path = out.trim_end_matches(['\n', '\r']);
+    let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
+    (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
 /// Resolves `~` and relative paths typed into a dialog.
