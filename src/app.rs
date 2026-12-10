@@ -2361,9 +2361,12 @@ fn home_dir() -> Option<PathBuf> {
 /// Resolves `~` and relative paths typed into a dialog.
 fn expand(input: &str, base: &Path) -> PathBuf {
     let input = input.trim();
+    // After `~`: `/`, and on Windows `\` too (`~\Documents`). Elsewhere a
+    // backslash is an ordinary character in a file name.
+    let sep = |c: char| c == '/' || (cfg!(windows) && c == '\\');
     let path = match input.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            home_dir().unwrap_or_default().join(rest.trim_start_matches('/'))
+        Some(rest) if rest.is_empty() || rest.starts_with(sep) => {
+            home_dir().unwrap_or_default().join(rest.trim_start_matches(sep))
         }
         _ => PathBuf::from(input),
     };
@@ -2387,5 +2390,11 @@ mod tests {
         assert_eq!(expand("b/c.rs", base), PathBuf::from("/work/b/c.rs"));
         assert_eq!(expand("  /abs  ", base), PathBuf::from("/abs"));
         assert_eq!(expand("~x", base), PathBuf::from("/work/~x"));
+        if cfg!(windows) {
+            assert_eq!(expand(r"~\a.txt", base), home.join("a.txt"));
+            assert_eq!(expand(r"~\d\e.rs", base), home.join(r"d\e.rs"));
+        } else {
+            assert_eq!(expand(r"~\x", base), PathBuf::from(r"/work/~\x"));
+        }
     }
 }
