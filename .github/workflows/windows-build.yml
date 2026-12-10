@@ -44,7 +44,15 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -t x86_64-pc-windows-gnu
       - run: scripts/build-windows.sh
       - name: Check the binary
-        run: file target/x86_64-pc-windows-gnu/release/supreme.exe | tee /dev/stderr | grep -q 'PE32+ executable (GUI) x86-64'
+        # A 64-bit GUI exe. file 5.46 (ubuntu-26.04) prints "PE32+ executable
+        # for MS Windows <version> (GUI), x86-64", older ones "PE32+ executable
+        # (GUI) x86-64": check each part, not the whole phrase.
+        run: |
+          info=$(file target/x86_64-pc-windows-gnu/release/supreme.exe)
+          echo "$info"
+          grep -q 'PE32+ executable' <<<"$info"
+          grep -qF '(GUI)' <<<"$info"
+          grep -q 'x86-64' <<<"$info"
       - name: Zip
         run: |
           mkdir dist
